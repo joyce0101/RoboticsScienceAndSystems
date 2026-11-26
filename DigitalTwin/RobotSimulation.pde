@@ -83,6 +83,7 @@ class Robot_c {
   void resetForRun(float x, float y, float theta, float leftEncoder,
     float rightEncoder) {
     odometry.reset(x, y, theta, leftEncoder, rightEncoder);
+    motors.reset();
     setMotorPWM(0, 0);
   }
 
@@ -90,7 +91,7 @@ class Robot_c {
    * @param dtMs Fixed simulation step in milliseconds.
    */
   void updatePhysics(int dtMs) {
-    motors.update(odometry.mmPerEncoderCount);
+    motors.update(odometry.mmPerEncoderCount, dtMs);
     float leftDistance = motors.left.speedMmPerMs * dtMs;
     float rightDistance = motors.right.speedMmPerMs * dtMs;
     odometry.update(leftDistance, rightDistance, wheelSeparationMm);

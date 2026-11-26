@@ -32,7 +32,7 @@ void setup() {
   surface.setTitle("CW2026 Digital Twin");
   simulator = new Simulator(this, SURFACE_OFFSET_X_MM, SURFACE_OFFSET_Y_MM);
   // 左右轮正/反转稳态拟合（counts/s = k * (|PWM| - p0)），来自 data/forward_steady 与 data/reverse_steady
-  // 实测有效区间 |PWM| 35–80，轮径由 Robot_c(16.0, ...) 通过 odometry.mmPerEncoderCount 统一换算
+  // 实测有效区间 |PWM| 35–80，轮径由 Robot_c(16.36, 85.80) 通过 odometry.mmPerEncoderCount 统一换算
   simulator.robot.motors.left.fwdCountsPerPwm = 13.8064;
   simulator.robot.motors.left.fwdDeadZonePwm = 11.43;
   simulator.robot.motors.right.fwdCountsPerPwm = 13.9665;
@@ -41,6 +41,15 @@ void setup() {
   simulator.robot.motors.left.revDeadZonePwm = 11.99;
   simulator.robot.motors.right.revCountsPerPwm = 13.9134;
   simulator.robot.motors.right.revDeadZonePwm = 10.34;
+
+  // 第3代启停一阶动态参数（来自 output/step_response_shared/results.json 合并统计）：
+  // 切换回第1/2代纯稳态基线仿真时，将 enableStepDynamics 改为 false 即可。
+  simulator.robot.motors.left.enableStepDynamics = true;
+  simulator.robot.motors.left.startupTauMs = 97.35;
+  simulator.robot.motors.left.coastTauMs = 30.81;
+  simulator.robot.motors.right.enableStepDynamics = true;
+  simulator.robot.motors.right.startupTauMs = 88.65;
+  simulator.robot.motors.right.coastTauMs = 29.16;
   
 }
 
