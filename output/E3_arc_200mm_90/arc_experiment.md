@@ -10,14 +10,14 @@
 | 路径 | 用途 | 备注 |
 |---|---|---|
 | [`output/E3_arc_200mm_90/analyse.py`](analyse.py) | 本目录一键汇总与绘图脚本：遍历全部 7 批 E3 数据（35 次试次），输出结构化 [`results.json`](results.json) 与矢量对比图 [`fig_endpoints.svg`](fig_endpoints.svg) / [`fig_error_evolution.svg`](fig_error_evolution.svg) | 纯 Python 标准库，调用 `src/analyze_arc_run.py` 核心函数 |
-| [`src/calc_motion_params.py`](../../src/calc_motion_params.py) | 读取 `data/` 中正/反转 `counts/s`–`PWM` 稳态拟合，按给定 $(r, B, R, \Delta\theta, v)$ 离线计算整数 `PWM`、10 ms 对齐时长、离散仿真终点及 `--step-comp` 阶跃补偿 | 改 `--r` / `--B` 自动重算 |
+| [`src/calc_motion_params.py`](../../src/calc_motion_params.py) | 读取 `output/` 中正/反转 `counts/s`–`PWM` 稳态拟合，按给定 $(r, B, R, \Delta\theta, v)$ 离线计算整数 `PWM`、10 ms 对齐时长、离散仿真终点及 `--step-comp` 阶跃补偿 | 改 `--r` / `--B` 自动重算 |
 | [`src/analyze_arc_run.py`](../../src/analyze_arc_run.py) | 圆弧三方对比与单批汇总脚本：计算 `simulation`、`real_odometry`、`external_pose`、三组误差（`odom-sim` / `ext-odom` / `ext-sim`）、正交分解（$e_{\text{along}}, e_{\text{cross}}$）、稳态轮速校验与等效几何反推 | 已内置 `+1500 ms` 静置帧截取，自动排除停稳后搬车碰转车轮的末帧污染 |
 | [`src/fit_step_response.py`](../../src/fit_step_response.py) | 10 ms 阶跃响应与停车滑行拟合脚本（FOPDT、纯一阶与行程等效 $\tau_{\text{up,eq}} / \tau_{\text{coast,eq}}$） | 用于辅助评估启停瞬态动态 |
 
 ### 1.2 原始数据与模型文件
 - **电机稳态拟合（E0 标定输入，未参与圆弧调参）**：
-  - [`data/forward_steady/fit.json`](../../data/forward_steady/fit.json)（左 $13.8064(\text{PWM}-11.43)$，右 $13.9665(\text{PWM}-10.96)$ counts/s）
-  - [`data/reverse_steady/fit.json`](../../data/reverse_steady/fit.json)
+  - [`output/shared_car_pwm_map/forward_fit.json`](../../output/shared_car_pwm_map/forward_fit.json)（左 $13.8064(\text{PWM}-11.43)$，右 $13.9665(\text{PWM}-10.96)$ counts/s）
+  - [`output/shared_car_pwm_map/reverse_fit.json`](../../output/shared_car_pwm_map/reverse_fit.json)
 - **E0 独立几何标定参数**：有效轮距 $B_{\text{eff}} = 85.8\text{ mm}$（E0-4 原地旋转标定）、有效轮径 $r_{\text{eff}} = 16.36 \pm 0.20\text{ mm}$（E0-3 直行标定）。
 - **左弧第一批（`B = 90.0 mm, r = 16.0 mm`, $n = 5$）**：
   - 遥测原始 CSV：`logs/E3_arc_left_run1.csv` – `logs/E3_arc_left_run5.csv`
@@ -222,7 +222,7 @@ $$R_{\text{ext}} = \frac{x_{\text{loc}}^2 + y_{\text{loc}}^2}{2|y_{\text{loc}}|}
    - **消融实验量化出清晰优先级**：因为圆弧半径 $R = \frac{B}{2}\frac{v_R+v_L}{v_R-v_L}$ 在 $r_L = r_R$ 时与 $r$ 无关，**仅改 $r_{\text{eff}}$** 对位置误差改善非常有限（左弧 `18.39 → 17.66 mm`，右弧 `19.55 → 16.83 mm`）；**修正 $B_{\text{eff}} = 85.8\text{ mm}$** 才是核心杠杆（位置误差直接骤降 **57%**）；**两者叠加（`M3`）** 使机载里程计位置误差在两侧均压到 **`4.4–4.5 mm`**、朝向误差压到 **`+0.31°`（左）/ `-1.21°`（右）**，仿真朝向误差在两侧均归零（**`-0.44°` / `-0.55°`**，落入 `0°` 的 1 SD 内）。
 3. **揭示了“误差偶然抵消”现象，证明未建模的启停阶跃动态真实存在**
    - 在左弧 `M2b → M3` 中，把轮径修对为真实的 `16.36 mm` 后，仿真朝向误差降至 `-0.44°`，但位置误差反而从 `7.98 mm` 暂时升至 `10.42 mm`（仿真沿 $+y$ 多预测了约 `7 mm`）；
-   - 从左弧原始编码器日志直接剥离出：稳态轮速与 `data/forward_steady/fit.json` 偏差仅 `-0.4% ~ -0.1%`，但**启动滞后大于停车滑行**造成编码器总弧长稳定比瞬时仿真少 **`7.20 ± 0.81 mm`**（`-2.28%`）。之前 `M2b (r=16.0)` 之所以 $y$ 坐标碰巧吻合，正是因为“轮径偏小（少算 `~7 mm`）”与“瞬时电机漏掉启动滞后（多算 `~7 mm`）”互相抵消所致；
+   - 从左弧原始编码器日志直接剥离出：稳态轮速与 `output/shared_car_pwm_map/forward_fit.json` 偏差仅 `-0.4% ~ -0.1%`，但**启动滞后大于停车滑行**造成编码器总弧长稳定比瞬时仿真少 **`7.20 ± 0.81 mm`**（`-2.28%`）。之前 `M2b (r=16.0)` 之所以 $y$ 坐标碰巧吻合，正是因为“轮径偏小（少算 `~7 mm`）”与“瞬时电机漏掉启动滞后（多算 `~7 mm`）”互相抵消所致；
    - 引入队友在公用小车上估算的一阶时间常数（`τ_up = 71/57 ms, τ_coast = 30 ms`）构成 `M4` 后，左弧预测误差进一步从 `9.85 mm` 收敛至 **`6.89 mm`（`-0.29°`）**。
 4. **不确定度分离与已知局限**
    - **测量不确定度 vs 试次间波动**：全部试验的前后标记间距自检 $|P_f - P_b| \approx 93.1\text{–}95.0\text{ mm}$（批内 SD `0.36–1.02 mm`），表明人工纸面读数精度约为 $\pm 1\text{ mm}$；而多次试次间的终点波动 SD 远小于名义模型误差（`19 mm / 6–7°`），说明所有核心结论均高度显著。
