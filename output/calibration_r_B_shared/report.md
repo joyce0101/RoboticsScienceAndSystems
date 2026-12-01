@@ -48,3 +48,13 @@ Note: the notebook also prints 6.46° (B = 90 on the calibration trials) vs 0.85
 
 - `ex02_placement_spread.csv`, `ex03_placement_spread.csv`: repeat-placement spread.
 - `ex03_reference_angle_check.csv`: printed reference angles, incl. 135°.
+
+## Figures
+
+![r: measured vs odometry distance, r = 16.0 mm](r_step9_measured_vs_odometry.png)
+
+![r: same comparison including trials re-run with r = 16.36 mm](r_step11_measured_vs_odometry.png)
+
+![B: measured vs odometry heading change, B = 90 mm](B_step6_measured_vs_odometry.png)
+
+![B: heading error with B = 90 vs 85.8 mm, held-back 135 deg, implied B vs turn speed](B_step6_error_before_after.png)
