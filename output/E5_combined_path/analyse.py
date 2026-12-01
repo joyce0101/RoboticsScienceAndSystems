@@ -1,9 +1,10 @@
 """Three-way analysis (simulation / real_odometry / external_pose) and
-publication-ready figures for the E5 5-segment combined path (Scheme A, Gen 3).
+publication-ready figures for the E5 5-segment combined path (Scheme A):
+comparing Gen 1 (nominal B=90, r=16) vs Gen 3 (calibrated B=85.8, r=16.36 + step comp).
 
 Reads:
-  - logs/E5_B85.8_r16.36_step_external.csv (5 runs x 5 segments)
-  - logs/E5_B85.8_r16.36_step_run1..5.csv  (50 ms Wi-Fi TCP telemetry)
+  - logs/E5_B90_r16_external.csv & logs/E5_run1..5.csv (Gen 1, n=5)
+  - logs/E5_B85.8_r16.36_step_external.csv & logs/E5_B85.8_r16.36_step_run1..5.csv (Gen 3, n=5)
 
 Writes (under output/E5_combined_path/):
   - results.json
@@ -32,13 +33,10 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = Path(__file__).resolve().parent
-EXT_CSV = ROOT / "logs" / "E5_B85.8_r16.36_step_external.csv"
 
-# Calibrated E0 geometry (frozen on main)
-R_EFF_MM = 16.36
-B_EFF_MM = 85.8
 CPR = 358.3
-MM_PER_COUNT = (2.0 * math.pi * R_EFF_MM) / CPR
+PAUSE_MS = 3000
+FINAL_SETTLE_MS = 2000
 
 # Frozen steady-state motor fits (counts/s = k * (|PWM| - p0))
 FWD_FIT = {"L": (13.8064, 11.43), "R": (13.9665, 10.96)}
@@ -50,16 +48,42 @@ FOPDT = {
     "R": {"td": 48.65, "tau_up": 88.65, "tau_coast": 74.51},
 }
 
-# Scheme A Gen 3 segment definitions (matching main:StampC3_Template/Controller.cpp)
-SEGMENTS = [
-    {"name": "S1", "label": "S1\nL-arc",   "pl":  50, "pr":  70, "dur_ms": 1660, "target": (200.0, 200.0,   90.0)},
-    {"name": "S2", "label": "S2\nR-180",   "pl":  40, "pr": -39, "dur_ms": 1240, "target": (200.0, 200.0,  -90.0)},
-    {"name": "S3", "label": "S3\nR-arc",   "pl":  71, "pr":  49, "dur_ms": 1690, "target": (  0.0,   0.0, -180.0)},
-    {"name": "S4", "label": "S4\nL-180",   "pl": -41, "pr":  40, "dur_ms": 1220, "target": (  0.0,   0.0,    0.0)},
-    {"name": "S5", "label": "S5\nStr 200", "pl":  57, "pr":  56, "dur_ms": 1170, "target": (200.0,   0.0,    0.0)},
+TARGETS = [
+    {"name": "S1", "label": "S1\nL-arc",   "target": (200.0, 200.0,   90.0)},
+    {"name": "S2", "label": "S2\nR-180",   "target": (200.0, 200.0,  -90.0)},
+    {"name": "S3", "label": "S3\nR-arc",   "target": (  0.0,   0.0, -180.0)},
+    {"name": "S4", "label": "S4\nL-180",   "target": (  0.0,   0.0,    0.0)},
+    {"name": "S5", "label": "S5\nStr 200", "target": (200.0,   0.0,    0.0)},
 ]
-PAUSE_MS = 3000
-FINAL_SETTLE_MS = 2000
+
+CONFIGS = {
+    "gen1_nominal": {
+        "label": "Gen 1 (nominal: B=90.0, r=16.0)",
+        "ext_csv": ROOT / "logs" / "E5_B90_r16_external.csv",
+        "r_mm": 16.0,
+        "B_mm": 90.0,
+        "segments": [
+            {"name": "S1", "pl":  48, "pr":  68, "dur_ms": 1730},
+            {"name": "S2", "pl":  40, "pr": -39, "dur_ms": 1270},
+            {"name": "S3", "pl":  69, "pr":  47, "dur_ms": 1730},
+            {"name": "S4", "pl": -41, "pr":  40, "dur_ms": 1250},
+            {"name": "S5", "pl":  58, "pr":  57, "dur_ms": 1110},
+        ],
+    },
+    "gen3_step": {
+        "label": "Gen 3 (calib.+step: B=85.8, r=16.36)",
+        "ext_csv": ROOT / "logs" / "E5_B85.8_r16.36_step_external.csv",
+        "r_mm": 16.36,
+        "B_mm": 85.8,
+        "segments": [
+            {"name": "S1", "pl":  50, "pr":  70, "dur_ms": 1660},
+            {"name": "S2", "pl":  40, "pr": -39, "dur_ms": 1240},
+            {"name": "S3", "pl":  71, "pr":  49, "dur_ms": 1690},
+            {"name": "S4", "pl": -41, "pr":  40, "dur_ms": 1220},
+            {"name": "S5", "pl":  57, "pr":  56, "dur_ms": 1170},
+        ],
+    },
+}
 
 
 def wrap_deg(angle_deg: float, ref_deg: float) -> float:
@@ -70,28 +94,38 @@ def angle_diff_deg(a_deg: float, b_deg: float) -> float:
     return (a_deg - b_deg + 180.0) % 360.0 - 180.0
 
 
-def pwm_to_mm_s(side: str, pwm: float) -> float:
+def welch_t(a: list[float], b: list[float]) -> float:
+    na, nb = len(a), len(b)
+    ma, mb = mean(a), mean(b)
+    va = sum((x - ma) ** 2 for x in a) / (na - 1)
+    vb = sum((x - mb) ** 2 for x in b) / (nb - 1)
+    se = math.sqrt(va / na + vb / nb)
+    return (ma - mb) / se if se > 0 else 0.0
+
+
+def pwm_to_mm_s(side: str, pwm: float, r_mm: float) -> float:
     if abs(pwm) < 1e-6:
         return 0.0
     k, p0 = FWD_FIT[side] if pwm > 0 else REV_FIT[side]
     mag = max(0.0, k * (abs(pwm) - p0))
-    return math.copysign(mag * MM_PER_COUNT, pwm)
+    mm_per_count = (2.0 * math.pi * r_mm) / CPR
+    return math.copysign(mag * mm_per_count, pwm)
 
 
-def simulate_e5(use_fopdt: bool = False, dt_ms: int = 10) -> dict:
-    """10 ms Euler simulation of Scheme A Gen 3 with either steady or FOPDT motors."""
+def simulate_e5(segments: list[dict], r_mm: float, B_mm: float, use_fopdt: bool = False, dt_ms: int = 10) -> dict:
+    """10 ms midpoint simulation of Scheme A with either steady or FOPDT motors."""
     x, y, th = 0.0, 0.0, 0.0
     vl, vr = 0.0, 0.0
     traj_x, traj_y, traj_th = [0.0], [0.0], [0.0]
     seg_endpoints = {}
 
     dt_s = dt_ms / 1000.0
-    for idx, seg in enumerate(SEGMENTS):
-        v_cmd_l = pwm_to_mm_s("L", seg["pl"])
-        v_cmd_r = pwm_to_mm_s("R", seg["pr"])
-        pause_after = PAUSE_MS if idx < len(SEGMENTS) - 1 else FINAL_SETTLE_MS
+    for idx, seg in enumerate(segments):
+        t_deg = TARGETS[idx]["target"][2]
+        v_cmd_l = pwm_to_mm_s("L", seg["pl"], r_mm)
+        v_cmd_r = pwm_to_mm_s("R", seg["pr"], r_mm)
+        pause_after = PAUSE_MS if idx < len(segments) - 1 else FINAL_SETTLE_MS
 
-        # Active phase
         n_active = seg["dur_ms"] // dt_ms
         for step in range(n_active):
             t_in_seg = (step + 0.5) * dt_ms
@@ -108,7 +142,7 @@ def simulate_e5(use_fopdt: bool = False, dt_ms: int = 10) -> dict:
                     vr = v_cmd_r * (1.0 - math.exp(-(t_in_seg - FOPDT["R"]["td"]) / FOPDT["R"]["tau_up"]))
 
             ds = 0.5 * (vl + vr) * dt_s
-            dth = ((vr - vl) / B_EFF_MM) * dt_s
+            dth = ((vr - vl) / B_mm) * dt_s
             th_mid = th + 0.5 * dth
             x += ds * math.cos(th_mid)
             y += ds * math.sin(th_mid)
@@ -117,7 +151,6 @@ def simulate_e5(use_fopdt: bool = False, dt_ms: int = 10) -> dict:
             traj_y.append(y)
             traj_th.append(math.degrees(th))
 
-        # Coasting / pause phase
         vl_stop, vr_stop = vl, vr
         n_pause = pause_after // dt_ms
         for step in range(n_pause):
@@ -132,7 +165,7 @@ def simulate_e5(use_fopdt: bool = False, dt_ms: int = 10) -> dict:
                 if abs(vr) < 0.2:
                     vr = 0.0
             ds = 0.5 * (vl + vr) * dt_s
-            dth = ((vr - vl) / B_EFF_MM) * dt_s
+            dth = ((vr - vl) / B_mm) * dt_s
             th_mid = th + 0.5 * dth
             x += ds * math.cos(th_mid)
             y += ds * math.sin(th_mid)
@@ -145,7 +178,7 @@ def simulate_e5(use_fopdt: bool = False, dt_ms: int = 10) -> dict:
         seg_endpoints[seg["name"]] = {
             "x": x,
             "y": y,
-            "theta_deg": wrap_deg(math.degrees(th), seg["target"][2]),
+            "theta_deg": wrap_deg(math.degrees(th), t_deg),
         }
 
     return {
@@ -182,7 +215,6 @@ def parse_telemetry_run(csv_path: Path) -> dict:
             except ValueError:
                 continue
 
-    # Detect the 5 non-zero PWM blocks
     blocks = []
     cur = None
     for idx, r in enumerate(rows):
@@ -202,7 +234,6 @@ def parse_telemetry_run(csv_path: Path) -> dict:
 
     assert len(blocks) == 5, f"Expected 5 segments in {csv_path}, found {len(blocks)}"
 
-    # Baseline right before S1 starts (transform on-board pose into exact (0,0,0) frame)
     base_idx = max(0, blocks[0]["start_idx"] - 1)
     x0, y0, th0 = rows[base_idx]["x"], rows[base_idx]["y"], rows[base_idx]["theta_rad"]
     c0, s0 = math.cos(-th0), math.sin(-th0)
@@ -214,7 +245,6 @@ def parse_telemetry_run(csv_path: Path) -> dict:
         thl = math.degrees(r["theta_rad"] - th0)
         return xl, yl, thl
 
-    # Trajectory from start of S1 to +1500 ms after S5 ends
     t_end_s5 = rows[blocks[4]["end_idx"]]["t_ms"] + 1500
     traj_x, traj_y = [], []
     for r in rows[base_idx:]:
@@ -226,10 +256,9 @@ def parse_telemetry_run(csv_path: Path) -> dict:
 
     endpoints = {}
     for seg_i, blk in enumerate(blocks):
-        seg = SEGMENTS[seg_i]
+        tinfo = TARGETS[seg_i]
         t_stop = rows[blk["end_idx"]]["t_ms"]
         t_target = t_stop + 1500
-        # Find row closest to t_stop + 1500 ms before next segment starts
         limit_idx = blocks[seg_i + 1]["start_idx"] - 1 if seg_i < 4 else len(rows) - 1
         pick_idx = blk["end_idx"]
         for k in range(blk["end_idx"], limit_idx + 1):
@@ -237,10 +266,10 @@ def parse_telemetry_run(csv_path: Path) -> dict:
             if rows[k]["t_ms"] >= t_target:
                 break
         xl, yl, thl = to_local(rows[pick_idx])
-        endpoints[seg["name"]] = {
+        endpoints[tinfo["name"]] = {
             "x": xl,
             "y": yl,
-            "theta_deg": wrap_deg(thl, seg["target"][2]),
+            "theta_deg": wrap_deg(thl, tinfo["target"][2]),
             "t_settled_ms": rows[pick_idx]["t_ms"] - t_stop,
         }
 
@@ -255,7 +284,7 @@ def load_external_csv(path: Path) -> dict[str, dict[str, dict]]:
             seg = row["segment"]
             xf, yf = float(row["xf"]), float(row["yf"])
             xb, yb = float(row["xb"]), float(row["yb"])
-            t_deg = next(s["target"][2] for s in SEGMENTS if s["name"] == seg)
+            t_deg = next(s["target"][2] for s in TARGETS if s["name"] == seg)
             out[rid][seg] = {
                 "csv_path": row["csv_path"],
                 "xf": xf,
@@ -270,149 +299,11 @@ def load_external_csv(path: Path) -> dict[str, dict[str, dict]]:
     return dict(sorted(out.items()))
 
 
-def ideal_path_xy() -> tuple[list[float], list[float]]:
-    xs, ys = [], []
-    # S1: left arc (0,0) -> (200,200), center (0,200)
-    for phi in np.linspace(-math.pi / 2, 0.0, 60):
-        xs.append(200.0 * math.cos(phi))
-        ys.append(200.0 + 200.0 * math.sin(phi))
-    # S3: return right arc (200,200) -> (0,0)
-    for phi in np.linspace(0.0, -math.pi / 2, 60):
-        xs.append(200.0 * math.cos(phi))
-        ys.append(200.0 + 200.0 * math.sin(phi))
-    # S5: straight (0,0) -> (200,0)
-    xs.extend([0.0, 200.0])
-    ys.extend([0.0, 0.0])
-    return xs, ys
-
-
-def make_figures(sim_steady: dict, sim_fopdt: dict, runs_odom: dict, runs_ext: dict, summary: dict) -> None:
-    plt.rcParams.update(
-        {
-            "font.family": "sans-serif",
-            "font.sans-serif": ["Helvetica", "Arial", "DejaVu Sans"],
-            "font.size": 7.5,
-            "axes.titlesize": 7.8,
-            "axes.labelsize": 7.4,
-            "xtick.labelsize": 6.7,
-            "ytick.labelsize": 6.7,
-            "legend.fontsize": 6.0,
-            "axes.linewidth": 0.65,
-            "pdf.fonttype": 42,
-            "ps.fonttype": 42,
-            "savefig.bbox": "tight",
-            "savefig.pad_inches": 0.02,
-        }
-    )
-
-    mm_to_in = 1.0 / 25.4
-    fig_w = 84.5 * mm_to_in
-
-    # --- Figure A: 2D Trajectory & Segment Endpoints (84.5 x 66 mm) ---
-    fig, ax = plt.subplots(figsize=(fig_w, 66.0 * mm_to_in))
-    ix, iy = ideal_path_xy()
-    ax.plot(ix, iy, color="#9ca3af", linestyle=":", linewidth=1.1, label="Ideal target", zorder=1)
-    ax.plot(sim_steady["traj_x"], sim_steady["traj_y"], color="#d97706", linestyle="--", linewidth=1.0,
-            label="Sim (steady)", zorder=2)
-    ax.plot(sim_fopdt["traj_x"], sim_fopdt["traj_y"], color="#7c3aed", linestyle="-", linewidth=1.1,
-            label="Sim (FOPDT)", zorder=3)
-
-    for i, (rid, odom) in enumerate(runs_odom.items()):
-        ax.plot(odom["traj_x"], odom["traj_y"], color="#1d4ed8", alpha=0.28, linewidth=0.75,
-                label="Real odometry (n=5)" if i == 0 else None, zorder=2)
-
-    # Plot all 5 external endpoints + mean per segment
-    for seg_i, seg in enumerate(SEGMENTS):
-        sname = seg["name"]
-        ex_x = [runs_ext[rid][sname]["x"] for rid in runs_ext]
-        ex_y = [runs_ext[rid][sname]["y"] for rid in runs_ext]
-        ax.scatter(ex_x, ex_y, s=11, facecolors="none", edgecolors="#dc2626", linewidths=0.7, alpha=0.7,
-                   label="External runs (n=5)" if seg_i == 0 else None, zorder=5)
-        ax.scatter([mean(ex_x)], [mean(ex_y)], s=26, color="#dc2626", marker="D", edgecolors="white",
-                   linewidths=0.4, label="External mean" if seg_i == 0 else None, zorder=6)
-
-    # Target markers + clean segment annotations
-    ax.scatter([0, 200, 200], [0, 200, 0], s=22, color="#111827", marker="+", linewidths=0.9, zorder=7)
-    ax.text(172, 222, "S1/S2\n(200,200)", fontsize=5.8, color="#374151", ha="center", va="bottom")
-    ax.text(-24, -22, "S3/S4\n(0,0)", fontsize=5.8, color="#374151", ha="center", va="top")
-    ax.text(200, -28, "S5 end\n(200,0)", fontsize=5.8, color="#374151", ha="center", va="top")
-
-    ax.set_aspect("equal", adjustable="box")
-    ax.set_xlim(-45, 245)
-    ax.set_ylim(-55, 250)
-    ax.set_xlabel("$x$ (mm)")
-    ax.set_ylabel("$y$ (mm)")
-    ax.set_title("E5 5-segment path: simulation, odometry & external truth", pad=3.5)
-    ax.grid(True, color="#e5e7eb", linewidth=0.45)
-    ax.set_axisbelow(True)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.legend(loc="upper left", frameon=True, facecolor="white", framealpha=0.92, edgecolor="none",
-              handlelength=1.4, labelspacing=0.22, borderpad=0.25)
-    fig.subplots_adjust(left=0.16, right=0.98, bottom=0.14, top=0.91)
-    for ext in ("pdf", "png"):
-        fig.savefig(OUT_DIR / f"fig_e5_trajectories.{ext}", dpi=300)
-    plt.close(fig)
-
-    # --- Figure B: Segment-by-Segment Error Evolution (84.5 x 66 mm) ---
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(fig_w, 66.0 * mm_to_in), sharex=True,
-                                   gridspec_kw={"hspace": 0.16})
-    x_pos = np.arange(len(SEGMENTS))
-    labels = [s["label"] for s in SEGMENTS]
-
-    # Top panel: Position error e_p (mm)
-    series_ep = [
-        ("ext_vs_ideal", "Ext vs. ideal", "#dc2626", "o", "-"),
-        ("ext_vs_sim_fopdt", "Ext vs. FOPDT", "#7c3aed", "s", "-"),
-        ("ext_vs_odom", "Ext vs. odom", "#1d4ed8", "^", "--"),
-    ]
-    for key, lbl, col, mk, ls in series_ep:
-        m = [summary[s["name"]][key]["ep_mean"] for s in SEGMENTS]
-        sd = [summary[s["name"]][key]["ep_sd"] for s in SEGMENTS]
-        ax1.errorbar(x_pos, m, yerr=sd, color=col, marker=mk, linestyle=ls,
-                     markersize=3.6, linewidth=1.1, capsize=2.0, elinewidth=0.75, label=lbl)
-
-    ax1.set_ylabel("Position error $e_p$ (mm)")
-    ax1.set_ylim(0, 31)
-    ax1.set_yticks([0, 10, 20, 30])
-    ax1.grid(True, color="#e5e7eb", linewidth=0.45)
-    ax1.set_axisbelow(True)
-    ax1.spines["top"].set_visible(False)
-    ax1.spines["right"].set_visible(False)
-    ax1.legend(loc="upper left", ncol=3, frameon=True, facecolor="white", framealpha=0.94,
-               edgecolor="none", handlelength=1.1, columnspacing=0.65, handletextpad=0.3,
-               borderpad=0.18, fontsize=5.6)
-    ax1.set_title("E5 segment-by-segment error propagation (n = 5, mean ± SD)", pad=3.5)
-
-    # Bottom panel: Heading error e_theta (deg)
-    ax2.axhline(0.0, color="#9ca3af", linestyle=":", linewidth=0.8)
-    for key, lbl, col, mk, ls in series_ep:
-        m = [summary[s["name"]][key]["dth_mean"] for s in SEGMENTS]
-        sd = [summary[s["name"]][key]["dth_sd"] for s in SEGMENTS]
-        ax2.errorbar(x_pos, m, yerr=sd, color=col, marker=mk, linestyle=ls,
-                     markersize=3.6, linewidth=1.1, capsize=2.0, elinewidth=0.75)
-
-    ax2.set_xticks(x_pos)
-    ax2.set_xticklabels(labels)
-    ax2.set_ylabel("Heading error $e_\\theta$ (deg)")
-    ax2.set_ylim(-6.5, 9.5)
-    ax2.set_yticks([-5, 0, 5])
-    ax2.grid(True, color="#e5e7eb", linewidth=0.45)
-    ax2.set_axisbelow(True)
-    ax2.spines["top"].set_visible(False)
-    ax2.spines["right"].set_visible(False)
-
-    fig.subplots_adjust(left=0.16, right=0.98, bottom=0.15, top=0.91, hspace=0.16)
-    for ext in ("pdf", "png"):
-        fig.savefig(OUT_DIR / f"fig_e5_error_evolution.{ext}", dpi=300)
-    plt.close(fig)
-
-
-def main() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    sim_steady = simulate_e5(use_fopdt=False)
-    sim_fopdt = simulate_e5(use_fopdt=True)
-    runs_ext = load_external_csv(EXT_CSV)
+def analyse_batch(cfg_key: str) -> dict:
+    cfg = CONFIGS[cfg_key]
+    sim_steady = simulate_e5(cfg["segments"], cfg["r_mm"], cfg["B_mm"], use_fopdt=False)
+    sim_fopdt = simulate_e5(cfg["segments"], cfg["r_mm"], cfg["B_mm"], use_fopdt=True)
+    runs_ext = load_external_csv(cfg["ext_csv"])
 
     runs_odom = {}
     for rid, segs in runs_ext.items():
@@ -420,9 +311,10 @@ def main() -> None:
         runs_odom[rid] = parse_telemetry_run(ROOT / csv_rel)
 
     summary = {}
-    for seg in SEGMENTS:
-        sname = seg["name"]
-        tx, ty, tth = seg["target"]
+    per_run_metrics = {}
+    for tinfo in TARGETS:
+        sname = tinfo["name"]
+        tx, ty, tth = tinfo["target"]
         ss = sim_steady["endpoints"][sname]
         sf = sim_fopdt["endpoints"][sname]
 
@@ -436,14 +328,33 @@ def main() -> None:
         def pair_stats(ax_l, ay_l, ath_l, bx_l, by_l, bth_l):
             eps = [math.hypot(ax - bx, ay - by) for ax, ay, bx, by in zip(ax_l, ay_l, bx_l, by_l)]
             dths = [angle_diff_deg(ath, bth) for ath, bth in zip(ath_l, bth_l)]
-            return {
-                "ep_mean": mean(eps),
-                "ep_sd": stdev(eps),
-                "dth_mean": mean(dths),
-                "dth_sd": stdev(dths),
-            }
+            return (
+                {
+                    "ep_mean": mean(eps),
+                    "ep_sd": stdev(eps),
+                    "dth_mean": mean(dths),
+                    "dth_sd": stdev(dths),
+                },
+                eps,
+                dths,
+            )
 
         n = len(runs_ext)
+        s_ideal, ep_ideal, dth_ideal = pair_stats(ext_xs, ext_ys, ext_ths, [tx] * n, [ty] * n, [tth] * n)
+        s_odom, ep_odom, dth_odom = pair_stats(ext_xs, ext_ys, ext_ths, odom_xs, odom_ys, odom_ths)
+        s_steady, ep_steady, _ = pair_stats(ext_xs, ext_ys, ext_ths, [ss["x"]] * n, [ss["y"]] * n, [ss["theta_deg"]] * n)
+        s_fopdt, ep_fopdt, _ = pair_stats(ext_xs, ext_ys, ext_ths, [sf["x"]] * n, [sf["y"]] * n, [sf["theta_deg"]] * n)
+        s_od_fopdt, _, _ = pair_stats(odom_xs, odom_ys, odom_ths, [sf["x"]] * n, [sf["y"]] * n, [sf["theta_deg"]] * n)
+
+        per_run_metrics[sname] = {
+            "ep_ideal": ep_ideal,
+            "ep_odom": ep_odom,
+            "ep_steady": ep_steady,
+            "ep_fopdt": ep_fopdt,
+            "dth_ideal": dth_ideal,
+            "dth_odom": dth_odom,
+        }
+
         summary[sname] = {
             "target": {"x": tx, "y": ty, "theta_deg": tth},
             "sim_steady": ss,
@@ -458,79 +369,278 @@ def main() -> None:
                 "y_mean": mean(ext_ys), "y_sd": stdev(ext_ys),
                 "theta_mean": mean(ext_ths), "theta_sd": stdev(ext_ths),
                 "marker_dist_mean": mean([runs_ext[r][sname]["marker_dist_mm"] for r in runs_ext]),
+                "marker_dist_sd": stdev([runs_ext[r][sname]["marker_dist_mm"] for r in runs_ext]),
             },
-            "ext_vs_ideal": pair_stats(ext_xs, ext_ys, ext_ths, [tx] * n, [ty] * n, [tth] * n),
-            "ext_vs_odom": pair_stats(ext_xs, ext_ys, ext_ths, odom_xs, odom_ys, odom_ths),
-            "ext_vs_sim_steady": pair_stats(ext_xs, ext_ys, ext_ths, [ss["x"]] * n, [ss["y"]] * n, [ss["theta_deg"]] * n),
-            "ext_vs_sim_fopdt": pair_stats(ext_xs, ext_ys, ext_ths, [sf["x"]] * n, [sf["y"]] * n, [sf["theta_deg"]] * n),
-            "odom_vs_sim_fopdt": pair_stats(odom_xs, odom_ys, odom_ths, [sf["x"]] * n, [sf["y"]] * n, [sf["theta_deg"]] * n),
+            "ext_vs_ideal": s_ideal,
+            "ext_vs_odom": s_odom,
+            "ext_vs_sim_steady": s_steady,
+            "ext_vs_sim_fopdt": s_fopdt,
+            "odom_vs_sim_fopdt": s_od_fopdt,
         }
 
+    return {
+        "sim_steady": sim_steady,
+        "sim_fopdt": sim_fopdt,
+        "runs_odom": runs_odom,
+        "runs_ext": runs_ext,
+        "summary": summary,
+        "per_run": per_run_metrics,
+    }
+
+
+def ideal_path_xy() -> tuple[list[float], list[float]]:
+    xs, ys = [], []
+    for phi in np.linspace(-math.pi / 2, 0.0, 60):
+        xs.append(200.0 * math.cos(phi))
+        ys.append(200.0 + 200.0 * math.sin(phi))
+    for phi in np.linspace(0.0, -math.pi / 2, 60):
+        xs.append(200.0 * math.cos(phi))
+        ys.append(200.0 + 200.0 * math.sin(phi))
+    xs.extend([0.0, 200.0])
+    ys.extend([0.0, 0.0])
+    return xs, ys
+
+
+def make_figures(g1: dict, g3: dict) -> None:
+    plt.rcParams.update(
+        {
+            "font.family": "sans-serif",
+            "font.sans-serif": ["Helvetica", "Arial", "DejaVu Sans"],
+            "font.size": 7.5,
+            "axes.titlesize": 7.6,
+            "axes.labelsize": 7.3,
+            "xtick.labelsize": 6.6,
+            "ytick.labelsize": 6.6,
+            "legend.fontsize": 5.8,
+            "axes.linewidth": 0.65,
+            "pdf.fonttype": 42,
+            "ps.fonttype": 42,
+            "savefig.bbox": "tight",
+            "savefig.pad_inches": 0.02,
+        }
+    )
+
+    mm_to_in = 1.0 / 25.4
+    fig_w = 84.5 * mm_to_in
+
+    # --- Figure 4: 2D Trajectory Comparison (Gen 1 vs Gen 3, 84.5 x 64 mm) ---
+    fig, ax = plt.subplots(figsize=(fig_w, 64.0 * mm_to_in))
+    ix, iy = ideal_path_xy()
+    ax.plot(ix, iy, color="#6b7280", linestyle=":", linewidth=1.15, label="Ideal target", zorder=1)
+
+    # Gen 1 nominal odometry (drifts strongly into +x, -y)
+    for i, odom in enumerate(g1["runs_odom"].values()):
+        ax.plot(odom["traj_x"], odom["traj_y"], color="#0d9488", linestyle="--", alpha=0.35, linewidth=0.75,
+                label="Gen 1 odom (n=5)" if i == 0 else None, zorder=2)
+
+    # Gen 3 calibrated odometry
+    for i, odom in enumerate(g3["runs_odom"].values()):
+        ax.plot(odom["traj_x"], odom["traj_y"], color="#1d4ed8", linestyle="-", alpha=0.32, linewidth=0.75,
+                label="Gen 3 odom (n=5)" if i == 0 else None, zorder=2)
+
+    # Gen 3 FOPDT simulation
+    ax.plot(g3["sim_fopdt"]["traj_x"], g3["sim_fopdt"]["traj_y"], color="#7c3aed", linestyle="-",
+            linewidth=1.1, label="Gen 3 sim (FOPDT)", zorder=3)
+
+    # Gen 1 external endpoints (amber squares)
+    for seg_i, tinfo in enumerate(TARGETS):
+        sname = tinfo["name"]
+        ex_x = [g1["runs_ext"][rid][sname]["x"] for rid in g1["runs_ext"]]
+        ex_y = [g1["runs_ext"][rid][sname]["y"] for rid in g1["runs_ext"]]
+        ax.scatter(ex_x, ex_y, s=9, facecolors="none", edgecolors="#d97706", marker="s",
+                   linewidths=0.65, alpha=0.65, zorder=4)
+        ax.scatter([mean(ex_x)], [mean(ex_y)], s=22, color="#d97706", marker="s", edgecolors="white",
+                   linewidths=0.4, label="Gen 1 ext (mean, n=5)" if seg_i == 0 else None, zorder=5)
+
+    # Gen 3 external endpoints (red diamonds)
+    for seg_i, tinfo in enumerate(TARGETS):
+        sname = tinfo["name"]
+        ex_x = [g3["runs_ext"][rid][sname]["x"] for rid in g3["runs_ext"]]
+        ex_y = [g3["runs_ext"][rid][sname]["y"] for rid in g3["runs_ext"]]
+        ax.scatter(ex_x, ex_y, s=10, facecolors="none", edgecolors="#dc2626", marker="o",
+                   linewidths=0.65, alpha=0.65, zorder=5)
+        ax.scatter([mean(ex_x)], [mean(ex_y)], s=26, color="#dc2626", marker="D", edgecolors="white",
+                   linewidths=0.4, label="Gen 3 ext (mean, n=5)" if seg_i == 0 else None, zorder=6)
+
+    # Ideal waypoint crosses + clean labels
+    ax.scatter([0, 200, 200], [0, 200, 0], s=24, color="#111827", marker="+", linewidths=1.0, zorder=7)
+    ax.text(173, 219, "S1/S2\n(200,200)", fontsize=5.7, color="#374151", ha="center", va="bottom")
+    ax.text(-22, -19, "S3/S4\n(0,0)", fontsize=5.7, color="#374151", ha="center", va="top")
+    ax.text(204, 15, "S5\n(200,0)", fontsize=5.7, color="#374151", ha="left", va="bottom")
+    ax.annotate("Gen 1 odom\ndrift (~73 mm)", xy=(218, -28), xytext=(108, -52),
+                fontsize=5.5, color="#0f766e", ha="center", va="center",
+                arrowprops=dict(arrowstyle="->", color="#0f766e", lw=0.7))
+
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlim(-48, 255)
+    ax.set_ylim(-65, 250)
+    ax.set_xlabel("$x$ (mm)")
+    ax.set_ylabel("$y$ (mm)")
+    ax.set_title("E5 5-segment path: Gen 1 nominal vs Gen 3 calibrated", pad=3.5)
+    ax.grid(True, color="#e5e7eb", linewidth=0.45)
+    ax.set_axisbelow(True)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.legend(loc="upper left", frameon=True, facecolor="white", framealpha=0.92, edgecolor="none",
+              handlelength=1.4, labelspacing=0.22, borderpad=0.22)
+    fig.subplots_adjust(left=0.16, right=0.98, bottom=0.14, top=0.91)
+    for ext in ("pdf", "png"):
+        fig.savefig(OUT_DIR / f"fig_e5_trajectories.{ext}", dpi=300)
+    plt.close(fig)
+
+    # --- Figure 5: Segment-by-Segment Error Evolution (Gen 1 vs Gen 3, 84.5 x 64 mm) ---
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(fig_w, 64.0 * mm_to_in), sharex=True,
+                                   gridspec_kw={"hspace": 0.16})
+    x_pos = np.arange(len(TARGETS))
+    labels = [t["label"] for t in TARGETS]
+
+    # Top panel: Position error e_p (mm) - Gen 1 vs Gen 3 (ext vs ideal & ext vs odom)
+    series_top = [
+        (g1["summary"], "ext_vs_odom",  "Gen 1 ext-odom",  "#0d9488", "^", "--", -0.06, "white"),
+        (g1["summary"], "ext_vs_ideal", "Gen 1 ext-ideal", "#d97706", "s", "--", -0.02, "white"),
+        (g3["summary"], "ext_vs_odom",  "Gen 3 ext-odom",  "#1d4ed8", "^", "-",  +0.02, "#1d4ed8"),
+        (g3["summary"], "ext_vs_ideal", "Gen 3 ext-ideal", "#dc2626", "o", "-",  +0.06, "#dc2626"),
+    ]
+    for summ, key, lbl, col, mk, ls, dx, mfc in series_top:
+        m = [summ[t["name"]][key]["ep_mean"] for t in TARGETS]
+        sd = [summ[t["name"]][key]["ep_sd"] for t in TARGETS]
+        ax1.errorbar(x_pos + dx, m, yerr=sd, color=col, marker=mk, mfc=mfc, mec=col,
+                     linestyle=ls, markersize=3.5, linewidth=1.05, capsize=1.8, elinewidth=0.75, label=lbl)
+
+    ax1.set_ylabel("Position $e_p$ (mm)")
+    ax1.set_ylim(0, 84)
+    ax1.set_yticks([0, 20, 40, 60, 80])
+    ax1.grid(True, color="#e5e7eb", linewidth=0.45)
+    ax1.set_axisbelow(True)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+    ax1.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=2, frameon=False,
+               handlelength=1.35, columnspacing=0.9, handletextpad=0.35,
+               borderpad=0.1, fontsize=5.8)
+    fig.suptitle("E5 error propagation: Gen 1 vs Gen 3 (n = 5, mean ± SD)",
+                 fontsize=7.6, y=0.99)
+
+    # Bottom panel: Heading error e_theta (deg)
+    ax2.axhline(0.0, color="#9ca3af", linestyle=":", linewidth=0.8)
+    series_bot = [
+        (g1["summary"], "ext_vs_odom",      "Gen 1 ext-odom",  "#0d9488", "^", "--", -0.06, "white"),
+        (g1["summary"], "ext_vs_ideal",     "Gen 1 ext-ideal", "#d97706", "s", "--", -0.02, "white"),
+        (g3["summary"], "ext_vs_odom",      "Gen 3 ext-odom",  "#1d4ed8", "^", "-",  +0.02, "#1d4ed8"),
+        (g3["summary"], "ext_vs_ideal",     "Gen 3 ext-ideal", "#dc2626", "o", "-",  +0.06, "#dc2626"),
+    ]
+    for summ, key, lbl, col, mk, ls, dx, mfc in series_bot:
+        m = [summ[t["name"]][key]["dth_mean"] for t in TARGETS]
+        sd = [summ[t["name"]][key]["dth_sd"] for t in TARGETS]
+        ax2.errorbar(x_pos + dx, m, yerr=sd, color=col, marker=mk, mfc=mfc, mec=col,
+                     linestyle=ls, markersize=3.5, linewidth=1.05, capsize=1.8, elinewidth=0.75)
+
+    ax2.set_xticks(x_pos)
+    ax2.set_xticklabels(labels)
+    ax2.set_ylabel("Heading $e_\\theta$ (deg)")
+    ax2.set_ylim(-19.5, 12.0)
+    ax2.set_yticks([-15, -10, -5, 0, 5, 10])
+    ax2.grid(True, color="#e5e7eb", linewidth=0.45)
+    ax2.set_axisbelow(True)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+
+    fig.subplots_adjust(left=0.16, right=0.98, bottom=0.14, top=0.80, hspace=0.16)
+    for ext in ("pdf", "png"):
+        fig.savefig(OUT_DIR / f"fig_e5_error_evolution.{ext}", dpi=300)
+    plt.close(fig)
+
+
+def main() -> None:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    g1 = analyse_batch("gen1_nominal")
+    g3 = analyse_batch("gen3_step")
+
+    # Welch t-tests Gen 1 vs Gen 3 per segment
+    tests = {}
+    for tinfo in TARGETS:
+        sname = tinfo["name"]
+        tests[sname] = {
+            "ext_vs_ideal_ep_diff_mm": g1["summary"][sname]["ext_vs_ideal"]["ep_mean"] - g3["summary"][sname]["ext_vs_ideal"]["ep_mean"],
+            "ext_vs_ideal_ep_welch_t": welch_t(g1["per_run"][sname]["ep_ideal"], g3["per_run"][sname]["ep_ideal"]),
+            "ext_vs_odom_ep_diff_mm": g1["summary"][sname]["ext_vs_odom"]["ep_mean"] - g3["summary"][sname]["ext_vs_odom"]["ep_mean"],
+            "ext_vs_odom_ep_welch_t": welch_t(g1["per_run"][sname]["ep_odom"], g3["per_run"][sname]["ep_odom"]),
+        }
+
+    # Save JSON (keep top-level S1..S5 for backward compatibility + full gen1/gen3/tests blocks)
+    payload = dict(g3["summary"])
+    payload["gen1_nominal"] = g1["summary"]
+    payload["gen3_step"] = g3["summary"]
+    payload["gen1_vs_gen3_tests"] = tests
     with (OUT_DIR / "results.json").open("w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
+        json.dump(payload, f, indent=2)
 
     # Write Markdown report
     lines = [
-        "# E5 五段组合路径（方案 A，Gen 3）三方对比分析报告",
+        "# E5 五段组合路径（方案 A：Gen 1 名义值 vs Gen 3 校准+阶跃）三方对比分析报告",
         "",
-        "原始数据：`logs/E5_B85.8_r16.36_step_run1..5.csv`、`logs/E5_B85.8_r16.36_step_external.csv`（$n=5$，已修正 Run 1/4 S2 百位笔误）。",
-        "几何参数：$r_{\\text{eff}} = 16.36\\text{ mm}$，$B_{\\text{eff}} = 85.8\\text{ mm}$；电机稳态与 FOPDT 动态均来自 E0 独立标定。",
+        "- **Gen 1（名义参数 `B=90.0, r=16.0`）**：`logs/E5_run1..5.csv`、`logs/E5_B90_r16_external.csv`（$n=5$，已修正 Run 3 S1 百位笔误 `278 → 178`）。",
+        "- **Gen 3（E0 校准 `B=85.8, r=16.36` + 阶跃补偿）**：`logs/E5_B85.8_r16.36_step_run1..5.csv`、`logs/E5_B85.8_r16.36_step_external.csv`（$n=5$，已修正 Run 1/4 S2 百位笔误）。",
         "",
-        "## 1. 逐段三方终点位姿汇总（均值 ± SD，$n = 5$）",
+        "## 1. Gen 1 vs Gen 3 逐段核心对比（均值 ± SD，$n = 5$）",
         "",
-        "| 段 | 理想目标 | Sim (steady) | Sim (FOPDT) | Real odometry | External pose |",
+        "| 段 | 理想目标 | Gen 1 `external` | Gen 3 `external` | `ext − ideal` (G1 → G3, Welch $t$) | `ext − odom` (G1 → G3, Welch $t$) |",
         "|---|---|---|---|---|---|",
     ]
-    for seg in SEGMENTS:
-        s = summary[seg["name"]]
-        t = s["target"]
-        ss, sf, od, ex = s["sim_steady"], s["sim_fopdt"], s["real_odometry"], s["external_pose"]
+    for tinfo in TARGETS:
+        sn = tinfo["name"]
+        tx, ty, tth = tinfo["target"]
+        e1, e3 = g1["summary"][sn]["external_pose"], g3["summary"][sn]["external_pose"]
+        i1, i3 = g1["summary"][sn]["ext_vs_ideal"], g3["summary"][sn]["ext_vs_ideal"]
+        o1, o3 = g1["summary"][sn]["ext_vs_odom"], g3["summary"][sn]["ext_vs_odom"]
+        tt = tests[sn]
         lines.append(
-            f"| **{seg['name']}** | `({t['x']:.0f}, {t['y']:.0f}, {t['theta_deg']:+.0f}°)` "
-            f"| `({ss['x']:.1f}, {ss['y']:.1f}, {ss['theta_deg']:+.1f}°)` "
-            f"| `({sf['x']:.1f}, {sf['y']:.1f}, {sf['theta_deg']:+.1f}°)` "
-            f"| `({od['x_mean']:.1f}±{od['x_sd']:.1f}, {od['y_mean']:.1f}±{od['y_sd']:.1f}, {od['theta_mean']:+.1f}±{od['theta_sd']:.1f}°)` "
-            f"| **`({ex['x_mean']:.1f}±{ex['x_sd']:.1f}, {ex['y_mean']:.1f}±{ex['y_sd']:.1f}, {ex['theta_mean']:+.1f}±{ex['theta_sd']:.1f}°)`** |"
+            f"| **{sn}** | `({tx:.0f},{ty:.0f},{tth:+.0f}°)` "
+            f"| `({e1['x_mean']:.1f}±{e1['x_sd']:.1f}, {e1['y_mean']:.1f}±{e1['y_sd']:.1f}, {e1['theta_mean']:+.1f}°)` "
+            f"| `({e3['x_mean']:.1f}±{e3['x_sd']:.1f}, {e3['y_mean']:.1f}±{e3['y_sd']:.1f}, {e3['theta_mean']:+.1f}°)` "
+            f"| `{i1['ep_mean']:.1f}±{i1['ep_sd']:.1f}` → **`{i3['ep_mean']:.1f}±{i3['ep_sd']:.1f} mm`** ($t={tt['ext_vs_ideal_ep_welch_t']:.1f}$) "
+            f"| `{o1['ep_mean']:.1f}±{o1['ep_sd']:.1f}` → **`{o3['ep_mean']:.1f}±{o3['ep_sd']:.1f} mm`** ($t={tt['ext_vs_odom_ep_welch_t']:.1f}$) |"
         )
+
+    for title, data in [("2. Gen 1（名义值）逐段三方误差分解", g1["summary"]),
+                        ("3. Gen 3（校准+阶跃）逐段三方误差分解", g3["summary"])]:
+        lines += [
+            "",
+            f"## {title}",
+            "",
+            "| 段 | `ext − ideal` ($e_p$, $e_\\theta$) | `ext − odom` ($e_p$, $e_\\theta$) | `ext − sim_FOPDT` ($e_p$, $e_\\theta$) | `ext − sim_steady` ($e_p$, $e_\\theta$) |",
+            "|---|---|---|---|---|",
+        ]
+        for tinfo in TARGETS:
+            s = data[tinfo["name"]]
+            def fmt(d):
+                return f"`{d['ep_mean']:.1f}±{d['ep_sd']:.1f} mm`, `{d['dth_mean']:+.2f}±{d['dth_sd']:.2f}°`"
+            lines.append(
+                f"| **{tinfo['name']}** | {fmt(s['ext_vs_ideal'])} | {fmt(s['ext_vs_odom'])} "
+                f"| {fmt(s['ext_vs_sim_fopdt'])} | {fmt(s['ext_vs_sim_steady'])} |"
+            )
 
     lines += [
         "",
-        "## 2. 逐段三方误差分解（均值 ± SD，$n = 5$）",
-        "",
-        "| 段 | `ext − ideal` ($e_p$, $e_\\theta$) | `ext − odom` ($e_p$, $e_\\theta$) | `ext − sim_FOPDT` ($e_p$, $e_\\theta$) | `ext − sim_steady` ($e_p$, $e_\\theta$) |",
-        "|---|---|---|---|---|",
-    ]
-    for seg in SEGMENTS:
-        s = summary[seg["name"]]
-        def fmt(d):
-            return f"`{d['ep_mean']:.1f}±{d['ep_sd']:.1f} mm`, `{d['dth_mean']:+.2f}±{d['dth_sd']:.2f}°`"
-        lines.append(
-            f"| **{seg['name']}** | {fmt(s['ext_vs_ideal'])} | {fmt(s['ext_vs_odom'])} "
-            f"| {fmt(s['ext_vs_sim_fopdt'])} | {fmt(s['ext_vs_sim_steady'])} |"
-        )
-
-    lines += [
-        "",
-        "![E5 轨迹三方对比](fig_e5_trajectories.png)",
+        "![E5 轨迹对比](fig_e5_trajectories.png)",
         "",
         "![E5 逐段误差演化](fig_e5_error_evolution.png)",
     ]
     (OUT_DIR / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    make_figures(sim_steady, sim_fopdt, runs_odom, runs_ext, summary)
+    make_figures(g1, g3)
 
-    print("=== E5 Three-Way Summary (n = 5) ===")
-    for seg in SEGMENTS:
-        s = summary[seg["name"]]
+    print("=== E5 Gen 1 vs Gen 3 Summary (n = 5) ===")
+    for tinfo in TARGETS:
+        sn = tinfo["name"]
+        s1, s3 = g1["summary"][sn], g3["summary"][sn]
+        tt = tests[sn]
         print(
-            f"{seg['name']}: "
-            f"sim_FOPDT=({s['sim_fopdt']['x']:.1f},{s['sim_fopdt']['y']:.1f},{s['sim_fopdt']['theta_deg']:+.1f}°) | "
-            f"odom=({s['real_odometry']['x_mean']:.1f},{s['real_odometry']['y_mean']:.1f},{s['real_odometry']['theta_mean']:+.1f}°) | "
-            f"ext=({s['external_pose']['x_mean']:.1f},{s['external_pose']['y_mean']:.1f},{s['external_pose']['theta_mean']:+.1f}°) | "
-            f"ext-odom={s['ext_vs_odom']['ep_mean']:.1f}mm/{s['ext_vs_odom']['dth_mean']:+.2f}° | "
-            f"ext-FOPDT={s['ext_vs_sim_fopdt']['ep_mean']:.1f}mm/{s['ext_vs_sim_fopdt']['dth_mean']:+.2f}°"
+            f"{sn}: ext-ideal G1={s1['ext_vs_ideal']['ep_mean']:.1f}+/-{s1['ext_vs_ideal']['ep_sd']:.1f}mm ({s1['ext_vs_ideal']['dth_mean']:+.2f}°) "
+            f"-> G3={s3['ext_vs_ideal']['ep_mean']:.1f}+/-{s3['ext_vs_ideal']['ep_sd']:.1f}mm ({s3['ext_vs_ideal']['dth_mean']:+.2f}°) [t={tt['ext_vs_ideal_ep_welch_t']:.2f}] | "
+            f"ext-odom G1={s1['ext_vs_odom']['ep_mean']:.1f}+/-{s1['ext_vs_odom']['ep_sd']:.1f}mm ({s1['ext_vs_odom']['dth_mean']:+.2f}°) "
+            f"-> G3={s3['ext_vs_odom']['ep_mean']:.1f}+/-{s3['ext_vs_odom']['ep_sd']:.1f}mm ({s3['ext_vs_odom']['dth_mean']:+.2f}°) [t={tt['ext_vs_odom_ep_welch_t']:.2f}]"
         )
-    print(f"Saved E5 report & figures to {OUT_DIR}")
+    print(f"Saved updated E5 report & figures to {OUT_DIR}")
 
 
 if __name__ == "__main__":
