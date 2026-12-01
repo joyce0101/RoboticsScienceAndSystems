@@ -1,0 +1,7 @@
+plan_id,profile,segment,segment_name,motion_type,start_ms,end_ms,left_pwm,right_pwm,ramp
+15248893,shared_v190,0,baseline,baseline,0,1000,0.0,0.0,0
+15248893,shared_v190,1,soft_start,ramp_up,1000,2000,61.0,61.0,1
+15248893,shared_v190,2,cruise,forward,2000,3050,61.0,61.0,0
+15248893,shared_v190,3,soft_stop,ramp_down,3050,4050,0.0,0.0,1
+15248893,shared_v190,4,after_stop,after_stop,4050,5550,0.0,0.0,0
+15248893,shared_v190,5,final_stop,stop,5550,6550,0.0,0.0,0

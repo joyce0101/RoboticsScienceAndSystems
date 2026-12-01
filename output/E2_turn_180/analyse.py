@@ -52,8 +52,8 @@ TEXT, TEXT2, GRID = "#191919", "#666666", "#e6e6e6"
 
 
 def load_fit():
-    fwd = json.loads((REPO_ROOT / "data/forward_steady/fit.json").read_text())
-    rev = json.loads((REPO_ROOT / "data/reverse_steady/fit.json").read_text())
+    fwd = json.loads((REPO_ROOT / "output/shared_car_pwm_map/forward_fit.json").read_text())
+    rev = json.loads((REPO_ROOT / "output/shared_car_pwm_map/reverse_fit.json").read_text())
     return fwd, rev
 
 

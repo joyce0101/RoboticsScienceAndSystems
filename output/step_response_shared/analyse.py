@@ -263,7 +263,7 @@ def generate_markdown(payload: Dict[str, object]) -> str:
     lines.append("## 5. 跨数据集一致性核对提醒（写报告前务必确认）")
     lines.append("")
     lines.append(
-        "- 这两组日志（`52/51` 与 `58/57`）内部高度自洽，但与 `data/forward_steady/fit.json` 及 `logs/E3_arc_left_*.csv` 存在明显差异："
+        "- 这两组日志（`52/51` 与 `58/57`）内部高度自洽，但与 `output/shared_car_pwm_map/forward_fit.json` 及 `logs/E3_arc_left_*.csv` 存在明显差异："
         "两组稳态轮速分别比 `fit.json` 偏高 **`+3.4% ~ +3.7%`（左）** 与 **`+9.8%`（右）**，且滑行距离（`13–22 mm`）显著大于 `E3_arc_left` 日志中的滑行（`~2–5 mm`）。"
     )
     lines.append(

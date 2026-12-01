@@ -1,0 +1,8 @@
+plan_id,profile,segment,segment_name,motion_type,start_ms,end_ms,left_pwm,right_pwm,ramp
+15165442,rev_hold_a,0,baseline,baseline,0,1000,0.0,0.0,0
+15165442,rev_hold_a,1,ramp_in,ramp_up,1000,1700,-35.0,-35.0,1
+15165442,rev_hold_a,2,hold_-35,hold,1700,3200,-35.0,-35.0,0
+15165442,rev_hold_a,3,hold_-45,hold,3200,4700,-45.0,-45.0,0
+15165442,rev_hold_a,4,ramp_out,ramp_down,4700,5400,0.0,0.0,1
+15165442,rev_hold_a,5,after_stop,after_stop,5400,6900,0.0,0.0,0
+15165442,rev_hold_a,6,final_stop,stop,6900,7900,0.0,0.0,0
