@@ -37,7 +37,7 @@ R_MM, B_MM, CPR = 16.36, 85.8, 358.3          # firmware odometry parameters (al
 MM_PER_COUNT = 2 * math.pi * R_MM / CPR
 
 TARGET_MM = 350.0
-R_E0_CORRECTED = 16.04                         # E0 前进 + 本实验，修正日志截断后（见 output/2026-11-26_*.md）
+R_E0_CORRECTED = 16.04                         # E0 前进 + 本实验，修正日志截断后
 PREDICTION_G2_MM = 337.0                       # 第2组跑前预测（第1组结果 × 1460/1490，扣除启停损失）
 
 # 颜色与 E2 相同：图 1 按测量来源，图 2 按组

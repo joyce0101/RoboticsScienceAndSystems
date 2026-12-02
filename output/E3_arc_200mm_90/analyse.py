@@ -227,6 +227,16 @@ def analyse_batch(cfg: dict, dL_ms: float, dR_ms: float) -> dict:
             ext = res["ext"]
             odom = res["odom"]
             err_ext_lag = compute_pose_error(ext, lag_pred)
+            mm_per_cnt = (2.0 * math.pi * cfg["r_mm"]) / CPR
+            cnt_L = odom["dL"] / mm_per_cnt
+            cnt_R = odom["dR"] / mm_per_cnt
+            T_ms = cfg["duration_ms"]
+            inferred_lag = {
+                "L_vs_fit_ms": T_ms - (cnt_L / odom["vL_fit_cps"]) * 1000.0,
+                "R_vs_fit_ms": T_ms - (cnt_R / odom["vR_fit_cps"]) * 1000.0,
+                "L_vs_steady_ms": T_ms - (cnt_L / odom["vL_steady_cps"]) * 1000.0,
+                "R_vs_steady_ms": T_ms - (cnt_R / odom["vR_steady_cps"]) * 1000.0,
+            }
             runs.append(
                 {
                     "run_id": row["run_id"].strip(),
@@ -241,6 +251,7 @@ def analyse_batch(cfg: dict, dL_ms: float, dR_ms: float) -> dict:
                     "odom_minus_sim": res["err_odom_sim"],
                     "ext_minus_ideal": res["err_ext_ideal"],
                     "ext_minus_lag_pred": err_ext_lag,
+                    "inferred_net_lag_ms": inferred_lag,
                     "B_eff_est_mm": res["B_eff_est"],
                     "r_eff_est_mm": res["r_eff_est"],
                 }
@@ -281,6 +292,12 @@ def analyse_batch(cfg: dict, dL_ms: float, dR_ms: float) -> dict:
         "ext_minus_lag_pred": {
             "e_p_mm": mean_sd([r["ext_minus_lag_pred"]["ep"] for r in runs]),
             "e_theta_deg": mean_sd([r["ext_minus_lag_pred"]["e_theta_deg"] for r in runs]),
+        },
+        "inferred_net_lag_ms": {
+            "L_vs_fit_ms": mean_sd([r["inferred_net_lag_ms"]["L_vs_fit_ms"] for r in runs]),
+            "R_vs_fit_ms": mean_sd([r["inferred_net_lag_ms"]["R_vs_fit_ms"] for r in runs]),
+            "L_vs_steady_ms": mean_sd([r["inferred_net_lag_ms"]["L_vs_steady_ms"] for r in runs]),
+            "R_vs_steady_ms": mean_sd([r["inferred_net_lag_ms"]["R_vs_steady_ms"] for r in runs]),
         },
         "B_eff_est_mm": mean_sd([r["B_eff_est_mm"] for r in runs]),
         "r_eff_est_mm": mean_sd([r["r_eff_est_mm"] for r in runs]),
@@ -517,6 +534,7 @@ def main() -> None:
         res = analyse_batch(cfg, dL_ms, dR_ms)
         results[cfg["key"]] = res
         s = res["summary"]
+        lag_s = s["inferred_net_lag_ms"]
         print(
             f"[{cfg['key']:16s}] ext=({s['external']['x_mm']['mean']:6.2f}, {s['external']['y_mm']['mean']:+7.2f}, "
             f"{s['external']['theta_deg']['mean']:+6.2f}°) | "
@@ -524,7 +542,8 @@ def main() -> None:
             f"e_θ={s['ext_minus_ideal']['e_theta_deg']['mean']:+5.2f}° | "
             f"ext-odom: e_p={s['ext_minus_odom']['e_p_mm']['mean']:4.2f} mm, "
             f"e_θ={s['ext_minus_odom']['e_theta_deg']['mean']:+5.2f}° | "
-            f"B_eff={s['B_eff_est_mm']['mean']:.2f} mm"
+            f"B_eff={s['B_eff_est_mm']['mean']:.2f} mm | "
+            f"net_lag_fit=(L {lag_s['L_vs_fit_ms']['mean']:4.1f}, R {lag_s['R_vs_fit_ms']['mean']:4.1f}) ms"
         )
 
     payload = {

@@ -401,6 +401,23 @@ def ideal_path_xy() -> tuple[list[float], list[float]]:
     return xs, ys
 
 
+def mean_odom_trajectory(runs_odom: dict, n_pts: int = 250) -> tuple[np.ndarray, np.ndarray]:
+    """Resample all 5 odometry traces by arc-length progress and return their mean (x, y)."""
+    xs_all, ys_all = [], []
+    u_grid = np.linspace(0.0, 1.0, n_pts)
+    for odom in runs_odom.values():
+        tx = np.asarray(odom["traj_x"], dtype=float)
+        ty = np.asarray(odom["traj_y"], dtype=float)
+        ds = np.hypot(np.diff(tx), np.diff(ty))
+        s = np.concatenate([[0.0], np.cumsum(ds)])
+        if s[-1] <= 0:
+            continue
+        u = s / s[-1]
+        xs_all.append(np.interp(u_grid, u, tx))
+        ys_all.append(np.interp(u_grid, u, ty))
+    return np.mean(xs_all, axis=0), np.mean(ys_all, axis=0)
+
+
 def make_figures(g1: dict, g3: dict) -> None:
     plt.rcParams.update(
         {
@@ -423,128 +440,123 @@ def make_figures(g1: dict, g3: dict) -> None:
     mm_to_in = 1.0 / 25.4
     fig_w = 84.5 * mm_to_in
 
-    # --- Figure 4: 2D Trajectory Comparison (Gen 1 vs Gen 3, 84.5 x 64 mm) ---
-    fig, ax = plt.subplots(figsize=(fig_w, 64.0 * mm_to_in))
+    # --- Figure 4: Clean 2D Trajectory Comparison (G1 vs G3, 84.5 x 56 mm) ---
+    fig, ax = plt.subplots(figsize=(fig_w, 56.0 * mm_to_in))
     ix, iy = ideal_path_xy()
-    ax.plot(ix, iy, color="#6b7280", linestyle=":", linewidth=1.15, label="Ideal target", zorder=1)
+    ax.plot(ix, iy, color="#6b7280", linestyle=":", linewidth=1.2, label="Ideal target", zorder=1)
 
-    # Gen 1 nominal odometry (drifts strongly into +x, -y)
-    for i, odom in enumerate(g1["runs_odom"].values()):
-        ax.plot(odom["traj_x"], odom["traj_y"], color="#0d9488", linestyle="--", alpha=0.35, linewidth=0.75,
-                label="Gen 1 odom (n=5)" if i == 0 else None, zorder=2)
+    # Single mean odometry trace for G1 (cleanly shows ~73 mm drift without spaghetti)
+    g1_ox, g1_oy = mean_odom_trajectory(g1["runs_odom"])
+    ax.plot(g1_ox, g1_oy, color="#0d9488", linestyle="--", linewidth=1.15,
+            label="G1 odom (mean)", zorder=2)
 
-    # Gen 3 calibrated odometry
-    for i, odom in enumerate(g3["runs_odom"].values()):
-        ax.plot(odom["traj_x"], odom["traj_y"], color="#1d4ed8", linestyle="-", alpha=0.32, linewidth=0.75,
-                label="Gen 3 odom (n=5)" if i == 0 else None, zorder=2)
-
-    # Gen 3 FOPDT simulation
+    # G3 FOPDT simulation (1 clean curve)
     ax.plot(g3["sim_fopdt"]["traj_x"], g3["sim_fopdt"]["traj_y"], color="#7c3aed", linestyle="-",
-            linewidth=1.1, label="Gen 3 sim (FOPDT)", zorder=3)
+            linewidth=1.15, label="G3 sim (FOPDT)", zorder=3)
 
-    # Gen 1 external endpoints (amber squares)
-    for seg_i, tinfo in enumerate(TARGETS):
-        sname = tinfo["name"]
-        ex_x = [g1["runs_ext"][rid][sname]["x"] for rid in g1["runs_ext"]]
-        ex_y = [g1["runs_ext"][rid][sname]["y"] for rid in g1["runs_ext"]]
-        ax.scatter(ex_x, ex_y, s=9, facecolors="none", edgecolors="#d97706", marker="s",
-                   linewidths=0.65, alpha=0.65, zorder=4)
-        ax.scatter([mean(ex_x)], [mean(ex_y)], s=22, color="#d97706", marker="s", edgecolors="white",
-                   linewidths=0.4, label="Gen 1 ext (mean, n=5)" if seg_i == 0 else None, zorder=5)
+    # Plot only the 3 distinct spatial stops: S1, S3, S5 (S2/S4 are in-place turns at S1/S3)
+    for seg_i, sname in enumerate(("S1", "S3", "S5")):
+        # G1 external (amber squares)
+        g1_x = [g1["runs_ext"][rid][sname]["x"] for rid in g1["runs_ext"]]
+        g1_y = [g1["runs_ext"][rid][sname]["y"] for rid in g1["runs_ext"]]
+        if sname == "S5":
+            ax.scatter(g1_x, g1_y, s=9, facecolors="none", edgecolors="#d97706", marker="s",
+                       linewidths=0.65, alpha=0.6, zorder=4)
+        ax.scatter([mean(g1_x)], [mean(g1_y)], s=26, color="#d97706", marker="s", edgecolors="white",
+                   linewidths=0.45, label="G1 ext (n=5)" if seg_i == 0 else None, zorder=5)
 
-    # Gen 3 external endpoints (red diamonds)
-    for seg_i, tinfo in enumerate(TARGETS):
-        sname = tinfo["name"]
-        ex_x = [g3["runs_ext"][rid][sname]["x"] for rid in g3["runs_ext"]]
-        ex_y = [g3["runs_ext"][rid][sname]["y"] for rid in g3["runs_ext"]]
-        ax.scatter(ex_x, ex_y, s=10, facecolors="none", edgecolors="#dc2626", marker="o",
-                   linewidths=0.65, alpha=0.65, zorder=5)
-        ax.scatter([mean(ex_x)], [mean(ex_y)], s=26, color="#dc2626", marker="D", edgecolors="white",
-                   linewidths=0.4, label="Gen 3 ext (mean, n=5)" if seg_i == 0 else None, zorder=6)
+        # G3 external (red diamonds; show individual runs at S5 to reveal Run 1 yaw outlier)
+        g3_x = [g3["runs_ext"][rid][sname]["x"] for rid in g3["runs_ext"]]
+        g3_y = [g3["runs_ext"][rid][sname]["y"] for rid in g3["runs_ext"]]
+        if sname == "S5":
+            ax.scatter(g3_x, g3_y, s=10, facecolors="none", edgecolors="#dc2626", marker="o",
+                       linewidths=0.65, alpha=0.65, zorder=5)
+        ax.scatter([mean(g3_x)], [mean(g3_y)], s=30, color="#dc2626", marker="D", edgecolors="white",
+                   linewidths=0.45, label="G3 ext (n=5)" if seg_i == 0 else None, zorder=6)
 
     # Ideal waypoint crosses + clean labels
-    ax.scatter([0, 200, 200], [0, 200, 0], s=24, color="#111827", marker="+", linewidths=1.0, zorder=7)
-    ax.text(173, 219, "S1/S2\n(200,200)", fontsize=5.7, color="#374151", ha="center", va="bottom")
-    ax.text(-22, -19, "S3/S4\n(0,0)", fontsize=5.7, color="#374151", ha="center", va="top")
-    ax.text(204, 15, "S5\n(200,0)", fontsize=5.7, color="#374151", ha="left", va="bottom")
-    ax.annotate("Gen 1 odom\ndrift (~73 mm)", xy=(218, -28), xytext=(108, -52),
+    ax.scatter([0, 200, 200], [0, 200, 0], s=26, color="#111827", marker="+", linewidths=1.05, zorder=7)
+    ax.text(176, 218, "S1/S2\n(200,200)", fontsize=5.7, color="#374151", ha="center", va="bottom")
+    ax.text(-20, -18, "S3/S4\n(0,0)", fontsize=5.7, color="#374151", ha="center", va="top")
+    ax.text(206, 12, "S5\n(200,0)", fontsize=5.7, color="#374151", ha="left", va="bottom")
+    ax.annotate("G1 odom\ndrift (~73 mm)", xy=(216, -28), xytext=(105, -49),
                 fontsize=5.5, color="#0f766e", ha="center", va="center",
-                arrowprops=dict(arrowstyle="->", color="#0f766e", lw=0.7))
+                arrowprops=dict(arrowstyle="->", color="#0f766e", lw=0.75))
 
     ax.set_aspect("equal", adjustable="box")
-    ax.set_xlim(-48, 255)
-    ax.set_ylim(-65, 250)
+    ax.set_xlim(-45, 250)
+    ax.set_ylim(-64, 248)
     ax.set_xlabel("$x$ (mm)")
     ax.set_ylabel("$y$ (mm)")
-    ax.set_title("E5 5-segment path: Gen 1 nominal vs Gen 3 calibrated", pad=3.5)
+    ax.set_title("E5 5-segment path: G1 nominal vs G3 calibrated", pad=3.0)
     ax.grid(True, color="#e5e7eb", linewidth=0.45)
     ax.set_axisbelow(True)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.legend(loc="upper left", frameon=True, facecolor="white", framealpha=0.92, edgecolor="none",
-              handlelength=1.4, labelspacing=0.22, borderpad=0.22)
-    fig.subplots_adjust(left=0.16, right=0.98, bottom=0.14, top=0.91)
+              handlelength=1.45, labelspacing=0.24, borderpad=0.22)
+    fig.subplots_adjust(left=0.16, right=0.98, bottom=0.15, top=0.91)
     for ext in ("pdf", "png"):
         fig.savefig(OUT_DIR / f"fig_e5_trajectories.{ext}", dpi=300)
     plt.close(fig)
 
-    # --- Figure 5: Segment-by-Segment Error Evolution (Gen 1 vs Gen 3, 84.5 x 64 mm) ---
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(fig_w, 64.0 * mm_to_in), sharex=True,
-                                   gridspec_kw={"hspace": 0.16})
+    # --- Figure 5: Segment-by-Segment Error Evolution (G1 vs G3, 84.5 x 50 mm) ---
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(fig_w, 50.0 * mm_to_in), sharex=True,
+                                   gridspec_kw={"hspace": 0.14})
     x_pos = np.arange(len(TARGETS))
     labels = [t["label"] for t in TARGETS]
 
-    # Top panel: Position error e_p (mm) - Gen 1 vs Gen 3 (ext vs ideal & ext vs odom)
+    # Top panel: Position error e_p (mm) - G1 vs G3 (ext vs ideal & ext vs odom)
     series_top = [
-        (g1["summary"], "ext_vs_odom",  "Gen 1 ext-odom",  "#0d9488", "^", "--", -0.06, "white"),
-        (g1["summary"], "ext_vs_ideal", "Gen 1 ext-ideal", "#d97706", "s", "--", -0.02, "white"),
-        (g3["summary"], "ext_vs_odom",  "Gen 3 ext-odom",  "#1d4ed8", "^", "-",  +0.02, "#1d4ed8"),
-        (g3["summary"], "ext_vs_ideal", "Gen 3 ext-ideal", "#dc2626", "o", "-",  +0.06, "#dc2626"),
+        (g1["summary"], "ext_vs_odom",  "G1 ext-odom",  "#0d9488", "^", "--", -0.06, "white"),
+        (g1["summary"], "ext_vs_ideal", "G1 ext-ideal", "#d97706", "s", "--", -0.02, "white"),
+        (g3["summary"], "ext_vs_odom",  "G3 ext-odom",  "#1d4ed8", "^", "-",  +0.02, "#1d4ed8"),
+        (g3["summary"], "ext_vs_ideal", "G3 ext-ideal", "#dc2626", "o", "-",  +0.06, "#dc2626"),
     ]
     for summ, key, lbl, col, mk, ls, dx, mfc in series_top:
         m = [summ[t["name"]][key]["ep_mean"] for t in TARGETS]
         sd = [summ[t["name"]][key]["ep_sd"] for t in TARGETS]
         ax1.errorbar(x_pos + dx, m, yerr=sd, color=col, marker=mk, mfc=mfc, mec=col,
-                     linestyle=ls, markersize=3.5, linewidth=1.05, capsize=1.8, elinewidth=0.75, label=lbl)
+                     linestyle=ls, markersize=3.3, linewidth=1.0, capsize=1.6, elinewidth=0.7, label=lbl)
 
-    ax1.set_ylabel("Position $e_p$ (mm)")
+    ax1.set_ylabel("$e_p$ (mm)")
     ax1.set_ylim(0, 84)
-    ax1.set_yticks([0, 20, 40, 60, 80])
+    ax1.set_yticks([0, 40, 80])
     ax1.grid(True, color="#e5e7eb", linewidth=0.45)
     ax1.set_axisbelow(True)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
     ax1.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=2, frameon=False,
-               handlelength=1.35, columnspacing=0.9, handletextpad=0.35,
-               borderpad=0.1, fontsize=5.8)
-    fig.suptitle("E5 error propagation: Gen 1 vs Gen 3 (n = 5, mean ± SD)",
-                 fontsize=7.6, y=0.99)
+               handlelength=1.3, columnspacing=0.9, handletextpad=0.35,
+               borderpad=0.05, fontsize=5.8)
+    fig.suptitle("E5 error propagation: G1 vs G3 (n = 5, mean ± SD)",
+                 fontsize=7.4, y=0.99)
 
     # Bottom panel: Heading error e_theta (deg)
     ax2.axhline(0.0, color="#9ca3af", linestyle=":", linewidth=0.8)
     series_bot = [
-        (g1["summary"], "ext_vs_odom",      "Gen 1 ext-odom",  "#0d9488", "^", "--", -0.06, "white"),
-        (g1["summary"], "ext_vs_ideal",     "Gen 1 ext-ideal", "#d97706", "s", "--", -0.02, "white"),
-        (g3["summary"], "ext_vs_odom",      "Gen 3 ext-odom",  "#1d4ed8", "^", "-",  +0.02, "#1d4ed8"),
-        (g3["summary"], "ext_vs_ideal",     "Gen 3 ext-ideal", "#dc2626", "o", "-",  +0.06, "#dc2626"),
+        (g1["summary"], "ext_vs_odom",      "G1 ext-odom",  "#0d9488", "^", "--", -0.06, "white"),
+        (g1["summary"], "ext_vs_ideal",     "G1 ext-ideal", "#d97706", "s", "--", -0.02, "white"),
+        (g3["summary"], "ext_vs_odom",      "G3 ext-odom",  "#1d4ed8", "^", "-",  +0.02, "#1d4ed8"),
+        (g3["summary"], "ext_vs_ideal",     "G3 ext-ideal", "#dc2626", "o", "-",  +0.06, "#dc2626"),
     ]
     for summ, key, lbl, col, mk, ls, dx, mfc in series_bot:
         m = [summ[t["name"]][key]["dth_mean"] for t in TARGETS]
         sd = [summ[t["name"]][key]["dth_sd"] for t in TARGETS]
         ax2.errorbar(x_pos + dx, m, yerr=sd, color=col, marker=mk, mfc=mfc, mec=col,
-                     linestyle=ls, markersize=3.5, linewidth=1.05, capsize=1.8, elinewidth=0.75)
+                     linestyle=ls, markersize=3.3, linewidth=1.0, capsize=1.6, elinewidth=0.7)
 
     ax2.set_xticks(x_pos)
     ax2.set_xticklabels(labels)
-    ax2.set_ylabel("Heading $e_\\theta$ (deg)")
-    ax2.set_ylim(-19.5, 12.0)
-    ax2.set_yticks([-15, -10, -5, 0, 5, 10])
+    ax2.set_ylabel("$e_\\theta$ (deg)")
+    ax2.set_ylim(-19.5, 11.5)
+    ax2.set_yticks([-15, -5, 0, 5, 10])
     ax2.grid(True, color="#e5e7eb", linewidth=0.45)
     ax2.set_axisbelow(True)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
 
-    fig.subplots_adjust(left=0.16, right=0.98, bottom=0.14, top=0.80, hspace=0.16)
+    fig.subplots_adjust(left=0.16, right=0.98, bottom=0.16, top=0.77, hspace=0.14)
     for ext in ("pdf", "png"):
         fig.savefig(OUT_DIR / f"fig_e5_error_evolution.{ext}", dpi=300)
     plt.close(fig)
