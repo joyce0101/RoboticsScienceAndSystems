@@ -1,0 +1,8 @@
+{
+  "encoder_counts_per_rev": 358.3,
+  "r_mm": {"nominal": 16.0, "calibrated": 16.36, "calib_mean": 16.363, "calib_median": 16.342, "n_calib": 41,
+           "validation_mean_error_mm": {"r16.0": 2.49, "r16.36": 0.19}},
+  "B_mm": {"nominal": 90.0, "calibrated": 85.8, "calib_mean": 85.76, "calib_median": 85.80, "n_calib": 20,
+           "mean_abs_heading_error_deg": {"B90": 6.87, "B85.8": 0.85},
+           "heldback_135_error_deg": {"B90": 7.39, "B85.8": 1.43}}
+}
