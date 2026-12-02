@@ -33,9 +33,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-REPORT_DIR = Path(__file__).resolve().parent
-ROOT_DIR = REPORT_DIR.parent
-FIG_DIR = REPORT_DIR / "figures"
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT_DIR = SCRIPT_DIR if (SCRIPT_DIR / "logs").is_dir() else SCRIPT_DIR.parent
+FIG_DIR = SCRIPT_DIR / "figures"
 CSV_DIR = ROOT_DIR / "output" / "motor_csv_2026-11-17"
 LOG_DIR = ROOT_DIR / "logs"
 
