@@ -1,0 +1,8 @@
+trial_num,direction,commanded_angle_rad,start_xL_mm,start_yL_mm,start_xR_mm,start_yR_mm,end_xL_mm,end_yL_mm,end_xR_mm,end_yR_mm,measured_start_heading_deg,measured_final_heading_deg,measured_angle_deg,surface,model_wheel_radius_mm,model_wheel_separation_mm,encoder_cpr,data_use,exclusion_reason,note
+60,clockwise,-3.1416,0.5,48.5,0.0,-49.0,11.5,-52.5,15.0,44.0,-0.29,-182.08,-181.78,testsheet_1 (97.2% print),16.36,85.8,358.3,anchor,,before Ex06 turn-speed trials
+61,anticlockwise,3.1416,0.0,48.5,0.0,-49.5,20.0,-42.0,13.5,54.5,0.00,183.85,183.85,testsheet_1 (97.2% print),16.36,85.8,358.3,anchor,,after Ex06 turn-speed trials
+64,clockwise,-3.1416,0.5,48.5,0.0,-49.0,1.5,-50.5,3.5,45.5,-0.29,-181.19,-180.90,testsheet_1 (97.2% print),16.36,85.8,358.3,anchor,,"repeat session, before H90_task_ccw trials"
+65,anticlockwise,3.1416,0.0,48.5,0.0,-49.0,8.5,-43.0,11.5,54.5,0.00,178.24,178.24,testsheet_1 (97.2% print),16.36,85.8,358.3,anchor,,"repeat session, before H90_task_ccw trials; first run of trial 65 (log rows before the time jump)"
+65,anticlockwise,3.1416,0.0,48.5,0.0,-48.5,9.0,-44.0,13.0,53.0,0.00,177.64,177.64,testsheet_1 (97.2% print),16.36,85.8,358.3,extra,,"repeat session; second run of trial 65 (log rows after the time jump); sketch not switched to trial 66; not in 4-anchor mean"
+66,clockwise,-3.1416,0.0,48.5,0.0,-49.0,2.0,-51.5,-2.0,45.5,0.00,-177.64,-177.64,testsheet_1 (97.2% print),16.36,85.8,358.3,anchor,,"repeat session, before H90_task_ccw trials; first row pose not zero (x -30.30 mm, theta 0.64 rad); angle from theta change"
+67,anticlockwise,3.1416,0.0,48.5,0.0,-49.0,20.5,-46.5,19.0,51.0,0.00,180.88,180.88,testsheet_1 (97.2% print),16.36,85.8,358.3,anchor,,"repeat session, before H90_task_ccw trials"
