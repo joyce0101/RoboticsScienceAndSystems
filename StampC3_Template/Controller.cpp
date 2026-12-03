@@ -149,7 +149,7 @@ void Controller_c::updateMotion(Robot_c &robot, unsigned long now) {
   switch (motionStep) {
     // 按 data/forward_steady 与 data/reverse_steady 的 counts/s–PWM 拟合 + r=16mm, B=90mm 计算
     case MotionStep::STRAIGHT_FWD:
-      runTimedPwm(robot, uint32_t(now), 58, 57, 1940);
+      runTimedPwm(robot, uint32_t(now), 72, 71, 1940);
       break;
     case MotionStep::TURN_LEFT:
       // runTimedPwm(robot, uint32_t(now), -41, 40, 1250);  // 180° 第1组 B=90 r=16
