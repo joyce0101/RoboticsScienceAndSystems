@@ -20,7 +20,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 REPO = Path(__file__).resolve().parent.parent
-OUT_DIR = Path(__file__).resolve().parent / "figures"
+OUT_DIR = REPO / "SEMTM0043_42_Groupwork_ScientificReport" / "figures"
 
 MM_TO_IN = 1.0 / 25.4
 FIG_W_IN = 84.5 * MM_TO_IN
